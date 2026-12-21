@@ -7,6 +7,7 @@ import express, {
   type Response,
 } from 'express';
 import { z, ZodError } from 'zod';
+import { publicClientCacheSize } from './clients.js';
 import {
   EXCHANGE_INFOS,
   fetchCrossExchangeSpread,
@@ -29,17 +30,24 @@ export class HttpError extends Error {
   }
 }
 
+const symbolTokenSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(24)
+  .regex(/^[A-Za-z0-9._/-]+$/, 'Symbol must contain only letters, digits, or . _ / -');
+
 const symbolParamSchema = z.object({
-  symbol: z.string().trim().min(1).max(24),
+  symbol: symbolTokenSchema,
 });
 
 const coinParamSchema = z.object({
-  coin: z.string().trim().min(1).max(24),
+  coin: symbolTokenSchema,
 });
 
 const orderbookParamsSchema = z.object({
   exchange: z.enum(ALL_EXCHANGES),
-  symbol: z.string().trim().min(1).max(24),
+  symbol: symbolTokenSchema,
 });
 
 const orderbookQuerySchema = z.object({
@@ -48,6 +56,7 @@ const orderbookQuerySchema = z.object({
 
 const pricesQuerySchema = z.object({
   exchanges: z.string().optional(),
+  timeoutMs: z.coerce.number().int().min(100).max(60_000).optional(),
 });
 
 const perpsQuerySchema = z.object({
@@ -123,6 +132,7 @@ export function createApp(clientDistDir: string = defaultClientDistDir()): Expre
       frontend: 'react@19 + recharts@3',
       exchanges: ALL_EXCHANGES,
       exchangesConfigured: EXCHANGE_INFOS.length,
+      cachedClients: publicClientCacheSize(),
       timestamp: new Date().toISOString(),
     });
   });
@@ -137,8 +147,12 @@ export function createApp(clientDistDir: string = defaultClientDistDir()): Expre
   // Express 5 forwards rejected promises from async handlers straight to error middleware.
   app.get('/api/prices/:symbol', async (req: Request, res: Response) => {
     const { symbol } = symbolParamSchema.parse(req.params);
-    const { exchanges } = pricesQuerySchema.parse(req.query);
-    const snapshot = await fetchCrossExchangeSpread(symbol, parseCsvExchanges(exchanges));
+    const { exchanges, timeoutMs } = pricesQuerySchema.parse(req.query);
+    const exchangeList = parseCsvExchanges(exchanges);
+    const snapshot = await fetchCrossExchangeSpread(symbol, {
+      exchanges: exchangeList,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
     res.json(snapshot);
   });
 
@@ -152,20 +166,22 @@ export function createApp(clientDistDir: string = defaultClientDistDir()): Expre
   app.get('/api/hyperliquid/perps', async (req: Request, res: Response) => {
     const { coins, sort, limit } = perpsQuerySchema.parse(req.query);
     const coinList = coins ? splitCsv(coins) : undefined;
-    const perps = await fetchHyperliquidPerps({ coins: coinList, sort, limit });
-    res.json({ count: perps.length, sort, perps });
+    const perps = await fetchHyperliquidPerps({
+      ...(coinList && coinList.length > 0 ? { coins: coinList } : {}),
+      sort,
+      limit,
+    });
+    res.json({ count: perps.length, perps });
   });
 
   app.get('/api/hyperliquid/candles/:coin', async (req: Request, res: Response) => {
     const { coin } = coinParamSchema.parse(req.params);
     const { interval, limit } = candlesQuerySchema.parse(req.query);
+    if (!isCandleInterval(interval)) {
+      throw new HttpError(400, 'Invalid Hyperliquid candle interval: ' + interval);
+    }
     const candles = await fetchHyperliquidCandles(coin, interval, limit);
-    res.json({
-      coin: coin.toUpperCase(),
-      interval,
-      count: candles.length,
-      candles,
-    });
+    res.json({ coin: coin.toUpperCase(), interval, count: candles.length, candles });
   });
 
   app.get('/api/hyperliquid/account/:address', async (req: Request, res: Response) => {

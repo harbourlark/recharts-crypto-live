@@ -1,7 +1,8 @@
 {
   "name": "recharts-crypto-live",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Dark-mode React 19 + Recharts live crypto market dashboard with Hyperliquid mid-price and L2 depth streams over SSE and 10-exchange price and spread comparison across the Siebly TypeScript SDKs. No API keys needed.",
+  "author": "harbourlark",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -13,8 +14,39 @@
     "dev": "vite",
     "smoke": "npm run build && node dist/server/smoke.js"
   },
-  "keywords": ["recharts", "react", "typescript", "vite", "hyperliquid", "crypto", "cryptocurrency", "orderbook", "websocket", "sse", "binance", "bybit", "okx", "coinbase", "kraken"],
-  "engines": { "node": ">=20.0.0" },
+  "keywords": [
+    "recharts",
+    "react",
+    "react-19",
+    "typescript",
+    "vite",
+    "express",
+    "hyperliquid",
+    "hyperliquid-api",
+    "hyperliquid-sdk",
+    "hyperliquid-typescript-sdk",
+    "hyperliquid-javascript-sdk",
+    "binance-api",
+    "binance-typescript-sdk",
+    "crypto-exchange-api",
+    "crypto",
+    "orderbook",
+    "websocket",
+    "sse",
+    "binance",
+    "bybit",
+    "okx",
+    "bitget",
+    "kucoin",
+    "gateio",
+    "coinbase",
+    "kraken",
+    "htx",
+    "siebly"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "dependencies": {
     "@siebly/htx-api": "^1.1.0",
     "@siebly/hyperliquid-api": "^1.0.5",
@@ -41,7 +73,12 @@
     "typescript": "^5.8.0",
     "vite": "^7.3.6"
   },
-  "repository": { "type": "git", "url": "git+https://github.com/harbourlark/recharts-crypto-live.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/harbourlark/recharts-crypto-live.git"
+  },
   "homepage": "https://docs.siebly.com/",
-  "bugs": { "url": "https://github.com/harbourlark/recharts-crypto-live/issues" }
+  "bugs": {
+    "url": "https://github.com/harbourlark/recharts-crypto-live/issues"
+  }
 }

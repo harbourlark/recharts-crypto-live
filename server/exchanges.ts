@@ -1,16 +1,5 @@
-import {
-  RestClient as HyperliquidClient,
-  type CandleInterval,
-} from '@siebly/hyperliquid-api';
-import { MainClient as BinanceClient } from 'binance';
-import { RestClientV5 as BybitClient } from 'bybit-api';
-import { RestClient as OkxClient } from 'okx-api';
-import { RestClientV2 as BitgetClient } from 'bitget-api';
-import { SpotClient as KucoinSpotClient } from 'kucoin-api';
-import { RestClient as GateClient } from 'gateio-api';
-import { CBAdvancedTradeClient } from 'coinbase-api';
-import { SpotClient as KrakenSpotClient } from '@siebly/kraken-api';
-import { SpotClient as HtxSpotClient } from '@siebly/htx-api';
+import type { CandleInterval } from '@siebly/hyperliquid-api';
+import { getHyperliquidClient, getPublicClient } from './clients.js';
 import {
   ALL_EXCHANGES,
   VALID_CANDLE_INTERVALS,
@@ -39,9 +28,12 @@ export const EXCHANGE_INFOS: ReadonlyArray<ExchangeInfo> = [
   { id: 'htx', name: 'HTX', sdk: '@siebly/htx-api', marketFormat: 'btcusdt' },
 ];
 
-const EXCHANGE_SET = new Set<string>(ALL_EXCHANGES);
+export interface CrossExchangeSpreadOptions {
+  readonly exchanges?: ReadonlyArray<ExchangeId>;
+  readonly timeoutMs?: number;
+}
 
-const hlClient = new HyperliquidClient();
+const EXCHANGE_SET = new Set<string>(ALL_EXCHANGES);
 
 const INTERVAL_MS: Record<CandleInterval, number> = {
   '1m': 60_000,
@@ -78,6 +70,39 @@ export function isExchangeId(value: string): value is ExchangeId {
 
 export function isCandleInterval(value: string): value is CandleInterval {
   return (VALID_CANDLE_INTERVALS as readonly string[]).includes(value);
+}
+
+export function dedupeExchanges(exchanges: ReadonlyArray<ExchangeId>): ExchangeId[] {
+  const seen = new Set<ExchangeId>();
+  const result: ExchangeId[] = [];
+  for (const exchange of exchanges) {
+    if (!seen.has(exchange)) {
+      seen.add(exchange);
+      result.push(exchange);
+    }
+  }
+  return result;
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number | undefined, label: string): Promise<T> {
+  if (timeoutMs === undefined) {
+    return promise;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function parseTupleLevels(rows: ReadonlyArray<ReadonlyArray<string | number>>): BookLevel[] {
@@ -133,7 +158,8 @@ export async function fetchOrderBook(
 
   switch (exchange) {
     case 'hyperliquid': {
-      const book = await hlClient.getOrderBook({ coin: base });
+      const client = getHyperliquidClient();
+      const book = await client.getOrderBook({ coin: base });
       if (!book?.levels) {
         throw new Error(`No order book returned for ${base} on Hyperliquid`);
       }
@@ -149,7 +175,7 @@ export async function fetchOrderBook(
     }
 
     case 'binance': {
-      const client = new BinanceClient();
+      const client = getPublicClient('binance');
       const market = `${base}USDT`;
       const book = await client.getOrderBook({ symbol: market, limit: Math.min(depth, 100) });
       return finalizeBook(
@@ -163,7 +189,7 @@ export async function fetchOrderBook(
     }
 
     case 'bybit': {
-      const client = new BybitClient();
+      const client = getPublicClient('bybit');
       const market = `${base}USDT`;
       const res = await client.getOrderbook({
         category: 'spot',
@@ -181,7 +207,7 @@ export async function fetchOrderBook(
     }
 
     case 'okx': {
-      const client = new OkxClient();
+      const client = getPublicClient('okx');
       const market = `${base}-USDT`;
       const books = await client.getOrderBook({ instId: market, sz: String(Math.min(depth, 100)) });
       const first = books[0];
@@ -199,7 +225,7 @@ export async function fetchOrderBook(
     }
 
     case 'bitget': {
-      const client = new BitgetClient();
+      const client = getPublicClient('bitget');
       const market = `${base}USDT`;
       const res = await client.getSpotOrderBookDepth({
         symbol: market,
@@ -217,7 +243,7 @@ export async function fetchOrderBook(
     }
 
     case 'kucoin': {
-      const client = new KucoinSpotClient();
+      const client = getPublicClient('kucoin');
       const market = `${base}-USDT`;
       const res = await client.getOrderBookLevel100({ symbol: market });
       return finalizeBook(
@@ -231,7 +257,7 @@ export async function fetchOrderBook(
     }
 
     case 'gateio': {
-      const client = new GateClient();
+      const client = getPublicClient('gateio');
       const market = `${base}_USDT`;
       const book = await client.getSpotOrderBook({
         currency_pair: market,
@@ -248,7 +274,7 @@ export async function fetchOrderBook(
     }
 
     case 'coinbase': {
-      const client = new CBAdvancedTradeClient();
+      const client = getPublicClient('coinbase');
       const market = `${base}-USD`;
       const res = await client.getPublicProductBook({
         product_id: market,
@@ -269,7 +295,7 @@ export async function fetchOrderBook(
     }
 
     case 'kraken': {
-      const client = new KrakenSpotClient();
+      const client = getPublicClient('kraken');
       const krakenBase = base === 'BTC' ? 'XBT' : base;
       const market = `${krakenBase}USD`;
       const res = await client.getOrderBook({ pair: market, count: Math.min(depth, 100) });
@@ -292,7 +318,7 @@ export async function fetchOrderBook(
     }
 
     case 'htx': {
-      const client = new HtxSpotClient();
+      const client = getPublicClient('htx');
       const market = `${base.toLowerCase()}usdt`;
       const res = await client.getMarketDepth({ symbol: market, type: 'step0', depth: 20 });
       return finalizeBook(
@@ -309,11 +335,21 @@ export async function fetchOrderBook(
 
 export async function fetchCrossExchangeSpread(
   rawSymbol: string,
-  exchanges: ReadonlyArray<ExchangeId> = ALL_EXCHANGES,
+  exchangesOrOptions: ReadonlyArray<ExchangeId> | CrossExchangeSpreadOptions = ALL_EXCHANGES,
 ): Promise<CrossExchangeSpreadSnapshot> {
   const symbol = normalizeBase(rawSymbol);
+  const rawExchanges = Array.isArray(exchangesOrOptions)
+    ? exchangesOrOptions
+    : ((exchangesOrOptions as CrossExchangeSpreadOptions).exchanges ?? ALL_EXCHANGES);
+  const timeoutMs = Array.isArray(exchangesOrOptions)
+    ? undefined
+    : (exchangesOrOptions as CrossExchangeSpreadOptions).timeoutMs;
+
+  const exchanges = dedupeExchanges(rawExchanges.length > 0 ? rawExchanges : ALL_EXCHANGES);
   const settled = await Promise.allSettled(
-    exchanges.map((exchange) => fetchOrderBook(exchange, symbol, 5)),
+    exchanges.map((exchange) =>
+      withTimeout(fetchOrderBook(exchange, symbol, 5), timeoutMs, exchange),
+    ),
   );
 
   const tickers: ExchangeTicker[] = [];
@@ -396,7 +432,7 @@ export async function fetchHyperliquidPerps(options?: {
 }): Promise<HyperliquidPerp[]> {
   const normalized = (options?.coins ?? []).map((c) => normalizeBase(c)).filter((c) => c.length > 0);
   const wanted = new Set(normalized);
-  const [meta, contexts] = await hlClient.getPerpAssetContexts();
+  const [meta, contexts] = await getHyperliquidClient().getPerpAssetContexts();
   const rows: HyperliquidPerp[] = [];
 
   meta.universe.forEach((asset, index) => {
@@ -437,7 +473,7 @@ export async function fetchHyperliquidCandles(
   const limit = Math.max(1, Math.min(rawLimit, 500));
   const endTime = Date.now();
   const startTime = endTime - INTERVAL_MS[interval] * (limit + 2);
-  const rows = await hlClient.getCandles({ coin, interval, startTime, endTime });
+  const rows = await getHyperliquidClient().getCandles({ coin, interval, startTime, endTime });
 
   return rows.slice(-limit).map((bar) => ({
     openTime: bar.t,
@@ -452,7 +488,7 @@ export async function fetchHyperliquidCandles(
 }
 
 export async function fetchHyperliquidAccount(address: string): Promise<HyperliquidAccount> {
-  const summary = await hlClient.getPerpAccountSummary({ user: address });
+  const summary = await getHyperliquidClient().getPerpAccountSummary({ user: address });
   return {
     address,
     accountValue: Number(summary.marginSummary.accountValue),
