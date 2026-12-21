@@ -17,6 +17,8 @@ Runs locally on Node.js 20+ with no API keys required.
      |-- GET /api/prices/:symbol?exchanges=...&timeoutMs=...  ---> Express 5 + Zod
      |-- GET /api/orderbook/:exchange/:symbol?depth=...       ---> Lazy client cache (10 Siebly SDKs)
      |-- GET /api/hyperliquid/perps | candles | account       ---> @siebly/hyperliquid-api RestClient
+     |-- GET /api/analytics/spread | orderbook | hyperliquid/funding
+     |        `-- Pure Recharts series transforms (server/analytics.ts)
      |
      +-- EventSource /api/stream/hyperliquid/mids             <--- SSE bridge
      +-- EventSource /api/stream/hyperliquid/l2book/:coin     <--- @siebly/hyperliquid-api WebsocketClient
@@ -60,9 +62,17 @@ Invalid flags or out-of-range ports exit immediately with status code `2`.
 
 Run the API server with `npm start`, then run `npm run dev` to start Vite with hot reload (it proxies `/api` to port `3090`).
 
+### Unit tests
+
+Runs the zero-network `node:test` suite in `test/analytics.test.mjs`, which covers every pure analytics function, edge cases (empty inputs, unsorted order book levels, a single venue, zero and negative funding), and Express validation and 404 handling. The suite fails if any outbound network connection is attempted:
+
+```bash
+npm test
+```
+
 ### Live mainnet smoke check
 
-Builds the frontend and backend, starts the server on an ephemeral port, and runs 12 live mainnet checks covering the dashboard HTML, cold-to-warm client cache reuse, exchange deduplication and per-venue `timeoutMs` isolation, all 10 exchange prices, REST endpoints, HTTP 400/404 validation guards, and both live SSE streams (no API keys required):
+Builds the frontend and backend, starts the server on an ephemeral port, and runs 16 live mainnet checks covering the dashboard HTML, cold-to-warm client cache reuse, exchange deduplication and per-venue `timeoutMs` isolation, all 10 exchange prices, REST endpoints, HTTP 400/404 validation guards, the analytics endpoints, and both live SSE streams (no API keys required):
 
 ```bash
 npm run smoke
@@ -82,6 +92,27 @@ npm run smoke
 | `GET` | `/api/hyperliquid/account/:address` | Read-only Hyperliquid account summary (invalid addresses return 400) |
 | `GET` | `/api/stream/hyperliquid/mids?coins=BTC,ETH,SOL,HYPE` | SSE stream of live Hyperliquid mid prices |
 | `GET` | `/api/stream/hyperliquid/l2book/:coin?depth=20` | SSE stream of the live Hyperliquid L2 order book |
+| `GET` | `/api/analytics/spread/:symbol` | Cross-exchange spread summary: min, max, and median venue mid, spread in bps, and Recharts `BarChart` rows with `bpsFromMin` (supports `?exchanges=...&timeoutMs=...`) |
+| `GET` | `/api/analytics/orderbook/:exchange/:symbol?depth=10` | Order book imbalance: cumulative depth, bid/ask ratio, imbalance, pressure, mid, spread in bps, and a Recharts `AreaChart` depth series |
+| `GET` | `/api/analytics/hyperliquid/funding?limit=5` | Top positive and top negative Hyperliquid funding markets by annualised rate, plus a combined diverging Recharts `BarChart` series |
+
+## Analytics and Recharts-ready series
+
+`server/analytics.ts` contains pure functions with no network or I/O. Each one takes data already normalised from the Siebly SDKs and returns numbers plus arrays shaped for Recharts, so you can pass `series` or `rows` straight to a chart's `data` prop:
+
+- **`computeOrderBookImbalance(book, { depth })`** sorts bids descending and asks ascending, sums cumulative depth on each side, and returns `series`: depth points ordered by ascending price with `bidCumulative` on the bid side and `askCumulative` on the ask side (the same keys the dashboard's live depth `AreaChart` uses). It also returns the bid/ask depth ratio, an imbalance between -1 and 1, a `bid-heavy`, `ask-heavy`, or `balanced` pressure label, the mid price, and the spread in bps.
+- **`summariseCrossExchangeSpread(snapshot)`** returns the lowest, highest, and median venue mid price, the cross-venue spread in bps, and `rows` sorted from the cheapest to the most expensive venue, each with `bpsFromMin` (distance above the lowest mid) and `bpsFromMedian`, ready for a `BarChart`.
+- **`rankHyperliquidFundingExtremes(perps, { limit })`** ranks Hyperliquid perpetual markets by annualised funding rate and returns `topPositive`, `topNegative`, and a combined `series` ordered from the most negative to the most positive rate, with a `direction` field you can use to colour `Bar` cells.
+
+Example requests:
+
+```bash
+curl "http://127.0.0.1:3090/api/analytics/spread/BTC?exchanges=hyperliquid,binance,okx"
+curl "http://127.0.0.1:3090/api/analytics/orderbook/hyperliquid/ETH?depth=20"
+curl "http://127.0.0.1:3090/api/analytics/hyperliquid/funding?limit=5"
+```
+
+Invalid exchanges, depths outside 1 to 50, limits outside 1 to 50, or timeouts outside 100 to 60000 ms return HTTP 400 with a JSON error.
 
 ## Powered by all 10 active Siebly SDKs
 
@@ -122,8 +153,10 @@ See [SECURITY.md](./SECURITY.md) for vulnerability reporting.
 ## Project layout
 
 - `client/` - React 19 + Recharts 3 frontend built by Vite into `dist/client`
-- `server/` - Express 5 TypeScript server, lazy client cache, 10-exchange adapters, and SSE bridges compiled into `dist/server`
-- `server/smoke.ts` - 12-check live mainnet smoke suite
+- `server/` - Express 5 TypeScript server, lazy client cache, 10-exchange adapters, pure analytics transforms, and SSE bridges compiled into `dist/server`
+- `server/analytics.ts` - pure, zero-network analytics and Recharts series transforms
+- `server/smoke.ts` - 16-check live mainnet smoke suite
+- `test/analytics.test.mjs` - zero-network `node:test` unit suite (`npm test`)
 
 ## License
 

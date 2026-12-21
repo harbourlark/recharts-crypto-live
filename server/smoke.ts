@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApp } from './app.js';
+import type {
+  CrossExchangeSpreadSummary,
+  HyperliquidFundingExtremes,
+  OrderBookImbalance,
+} from './analytics.js';
 import { clearClientCache, publicClientCacheSize } from './clients.js';
 import type {
   CrossExchangeSpreadSnapshot,
@@ -11,7 +16,7 @@ import type {
   NormalizedOrderBook,
 } from './types.js';
 
-const TOTAL = 12;
+const TOTAL = 16;
 
 async function getJson<T>(url: string): Promise<{ status: number; body: T }> {
   const res = await fetch(url);
@@ -214,6 +219,102 @@ async function main(): Promise<void> {
         l2.event.bestAsk + ', spread ' + l2.event.spreadBps + ' bps, ' + l2.event.bids.length + 'b/' +
         l2.event.asks.length + 'a levels, client disconnected cleanly',
     );
+
+    // 13. Analytics: cross-exchange spread summary with Recharts bar rows
+    const spreadRes = await getJson<CrossExchangeSpreadSummary>(
+      baseUrl + '/api/analytics/spread/BTC?timeoutMs=15000',
+    );
+    assert.equal(spreadRes.status, 200);
+    assert.equal(spreadRes.body.venueCount, 10, 'Expected 10/10 venues, got ' + spreadRes.body.venueCount);
+    assert.equal(spreadRes.body.rows.length, 10);
+    assert.ok(spreadRes.body.minMidPrice !== null && spreadRes.body.maxMidPrice !== null);
+    assert.ok(spreadRes.body.minMidPrice <= spreadRes.body.maxMidPrice);
+    assert.ok(spreadRes.body.medianMidPrice !== null);
+    assert.ok(spreadRes.body.spreadBps !== null && spreadRes.body.spreadBps >= 0);
+    assert.equal(spreadRes.body.rows[0]?.bpsFromMin, 0);
+    for (let i = 1; i < spreadRes.body.rows.length; i += 1) {
+      const prev = spreadRes.body.rows[i - 1];
+      const cur = spreadRes.body.rows[i];
+      assert.ok(prev && cur && cur.midPrice >= prev.midPrice, 'Spread rows must be sorted by mid price');
+      assert.ok(cur.bpsFromMin >= 0);
+    }
+    console.log(
+      '[13/' + TOTAL + '] PASS /api/analytics/spread/BTC: ' + spreadRes.body.venueCount + '/10 venues, min ' +
+        spreadRes.body.minMidExchange + ' ' + spreadRes.body.minMidPrice + ', median ' + spreadRes.body.medianMidPrice +
+        ', max ' + spreadRes.body.maxMidExchange + ' ' + spreadRes.body.maxMidPrice + ', spread ' +
+        spreadRes.body.spreadBps + ' bps, ' + spreadRes.body.rows.length + ' Recharts rows',
+    );
+
+    // 14. Analytics: order book imbalance with cumulative depth series
+    const imbalanceRes = await getJson<OrderBookImbalance>(
+      baseUrl + '/api/analytics/orderbook/binance/ETH?depth=10',
+    );
+    assert.equal(imbalanceRes.status, 200);
+    assert.equal(imbalanceRes.body.exchange, 'binance');
+    assert.equal(imbalanceRes.body.depth, 10);
+    assert.ok(imbalanceRes.body.bestBid !== null && imbalanceRes.body.bestAsk !== null);
+    assert.ok(imbalanceRes.body.bestBid < imbalanceRes.body.bestAsk);
+    assert.ok(imbalanceRes.body.imbalance !== null && imbalanceRes.body.imbalance >= -1 && imbalanceRes.body.imbalance <= 1);
+    assert.equal(
+      imbalanceRes.body.series.length,
+      imbalanceRes.body.levelsUsed.bids + imbalanceRes.body.levelsUsed.asks,
+    );
+    for (let i = 1; i < imbalanceRes.body.series.length; i += 1) {
+      const prev = imbalanceRes.body.series[i - 1];
+      const cur = imbalanceRes.body.series[i];
+      assert.ok(prev && cur && cur.price >= prev.price, 'Depth series must be sorted by ascending price');
+    }
+    console.log(
+      '[14/' + TOTAL + '] PASS /api/analytics/orderbook/binance/ETH: mid ' + imbalanceRes.body.midPrice + ', spread ' +
+        imbalanceRes.body.spreadBps + ' bps, imbalance ' + imbalanceRes.body.imbalance + ' (' +
+        imbalanceRes.body.pressure + '), bid/ask ratio ' + imbalanceRes.body.bidAskRatio + ', ' +
+        imbalanceRes.body.series.length + ' depth series points',
+    );
+
+    // 15. Analytics: Hyperliquid funding extremes
+    const fundingRes = await getJson<HyperliquidFundingExtremes>(
+      baseUrl + '/api/analytics/hyperliquid/funding?limit=3',
+    );
+    assert.equal(fundingRes.status, 200);
+    assert.equal(fundingRes.body.limit, 3);
+    assert.ok(fundingRes.body.marketsConsidered > 50, 'Expected many Hyperliquid perp markets');
+    assert.ok(fundingRes.body.topPositive.length <= 3 && fundingRes.body.topNegative.length <= 3);
+    assert.ok(fundingRes.body.topPositive.every((p) => p.fundingAprPercent > 0));
+    assert.ok(fundingRes.body.topNegative.every((p) => p.fundingAprPercent < 0));
+    for (let i = 1; i < fundingRes.body.topPositive.length; i += 1) {
+      const prev = fundingRes.body.topPositive[i - 1];
+      const cur = fundingRes.body.topPositive[i];
+      assert.ok(prev && cur && cur.fundingAprPercent <= prev.fundingAprPercent);
+    }
+    for (let i = 1; i < fundingRes.body.topNegative.length; i += 1) {
+      const prev = fundingRes.body.topNegative[i - 1];
+      const cur = fundingRes.body.topNegative[i];
+      assert.ok(prev && cur && cur.fundingAprPercent >= prev.fundingAprPercent);
+    }
+    assert.equal(fundingRes.body.series.length, fundingRes.body.topPositive.length + fundingRes.body.topNegative.length);
+    console.log(
+      '[15/' + TOTAL + '] PASS /api/analytics/hyperliquid/funding: ' + fundingRes.body.marketsConsidered +
+        ' markets (' + fundingRes.body.positiveCount + ' positive, ' + fundingRes.body.negativeCount + ' negative, ' +
+        fundingRes.body.zeroCount + ' zero), top positive ' +
+        fundingRes.body.topPositive.map((p) => p.coin + ' ' + p.fundingAprPercent.toFixed(2) + '%').join(', ') +
+        '; top negative ' +
+        fundingRes.body.topNegative.map((p) => p.coin + ' ' + p.fundingAprPercent.toFixed(2) + '%').join(', '),
+    );
+
+    // 16. Analytics validation guards
+    const [badSpreadEx, badBookEx, badBookDepth, badFundingLimit, analyticsMissing] = await Promise.all([
+      getJson<{ error: string }>(baseUrl + '/api/analytics/spread/BTC?exchanges=bogus'),
+      getJson<{ error: string }>(baseUrl + '/api/analytics/orderbook/bogus/BTC'),
+      getJson<{ error: string }>(baseUrl + '/api/analytics/orderbook/okx/BTC?depth=0'),
+      getJson<{ error: string }>(baseUrl + '/api/analytics/hyperliquid/funding?limit=99'),
+      getJson<{ error: string }>(baseUrl + '/api/analytics/unknown'),
+    ]);
+    assert.equal(badSpreadEx.status, 400);
+    assert.equal(badBookEx.status, 400);
+    assert.equal(badBookDepth.status, 400);
+    assert.equal(badFundingLimit.status, 400);
+    assert.equal(analyticsMissing.status, 404);
+    console.log('[16/' + TOTAL + '] PASS analytics validation guards: 4x HTTP 400 + 1x HTTP 404 JSON');
 
     console.log('All ' + TOTAL + ' live mainnet checks passed.');
   } finally {

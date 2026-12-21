@@ -1,6 +1,6 @@
 {
   "name": "recharts-crypto-live",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Dark-mode React 19 + Recharts live crypto market dashboard with Hyperliquid mid-price and L2 depth streams over SSE and 10-exchange price and spread comparison across the Siebly TypeScript SDKs. No API keys needed.",
   "author": "harbourlark",
   "type": "module",
@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "start": "node dist/server/index.js",
     "dev": "vite",
-    "smoke": "npm run build && node dist/server/smoke.js"
+    "smoke": "npm run build && node dist/server/smoke.js",
+    "test": "npm run build:server && node --test test/*.test.mjs"
   },
   "keywords": [
     "recharts",

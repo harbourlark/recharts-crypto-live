@@ -7,6 +7,12 @@ import express, {
   type Response,
 } from 'express';
 import { z, ZodError } from 'zod';
+import {
+  computeOrderBookImbalance,
+  MAX_FUNDING_LIMIT,
+  rankHyperliquidFundingExtremes,
+  summariseCrossExchangeSpread,
+} from './analytics.js';
 import { publicClientCacheSize } from './clients.js';
 import {
   EXCHANGE_INFOS,
@@ -57,6 +63,10 @@ const orderbookQuerySchema = z.object({
 const pricesQuerySchema = z.object({
   exchanges: z.string().optional(),
   timeoutMs: z.coerce.number().int().min(100).max(60_000).optional(),
+});
+
+const fundingQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(MAX_FUNDING_LIMIT).default(5),
 });
 
 const perpsQuerySchema = z.object({
@@ -203,6 +213,31 @@ export function createApp(clientDistDir: string = defaultClientDistDir()): Expre
     const { coin } = coinParamSchema.parse(req.params);
     const { depth, maxEvents } = l2BookStreamQuerySchema.parse(req.query);
     streamHyperliquidL2BookSse(req, res, { coin, depth, maxEvents });
+  });
+
+  // Analytics endpoints: fetch through the lazy Siebly SDK clients, then apply pure transforms.
+  app.get('/api/analytics/spread/:symbol', async (req: Request, res: Response) => {
+    const { symbol } = symbolParamSchema.parse(req.params);
+    const { exchanges, timeoutMs } = pricesQuerySchema.parse(req.query);
+    const exchangeList = parseCsvExchanges(exchanges);
+    const snapshot = await fetchCrossExchangeSpread(symbol, {
+      exchanges: exchangeList,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+    res.json(summariseCrossExchangeSpread(snapshot));
+  });
+
+  app.get('/api/analytics/orderbook/:exchange/:symbol', async (req: Request, res: Response) => {
+    const { exchange, symbol } = orderbookParamsSchema.parse(req.params);
+    const { depth } = orderbookQuerySchema.parse(req.query);
+    const book = await fetchOrderBook(exchange, symbol, depth);
+    res.json(computeOrderBookImbalance(book, { depth }));
+  });
+
+  app.get('/api/analytics/hyperliquid/funding', async (req: Request, res: Response) => {
+    const { limit } = fundingQuerySchema.parse(req.query);
+    const perps = await fetchHyperliquidPerps();
+    res.json(rankHyperliquidFundingExtremes(perps, { limit }));
   });
 
   app.use('/api', (_req: Request, res: Response) => {
