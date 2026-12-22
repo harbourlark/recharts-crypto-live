@@ -13,7 +13,8 @@
     "start": "node dist/server/index.js",
     "dev": "vite",
     "smoke": "npm run build && node dist/server/smoke.js",
-    "test": "npm run build:server && node --test test/*.test.mjs"
+    "test": "npm run build:server && node --test test/*.test.mjs",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "recharts",
@@ -81,5 +82,13 @@
   "homepage": "https://docs.siebly.com/",
   "bugs": {
     "url": "https://github.com/harbourlark/recharts-crypto-live/issues"
-  }
+  },
+  "files": [
+    "dist",
+    "!dist/server/smoke.*",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ]
 }
