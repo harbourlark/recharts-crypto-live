@@ -1,6 +1,7 @@
 # recharts-crypto-live
 
 [![CI](https://github.com/harbourlark/recharts-crypto-live/actions/workflows/ci.yml/badge.svg)](https://github.com/harbourlark/recharts-crypto-live/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/recharts-crypto-live.svg)](https://www.npmjs.com/package/recharts-crypto-live)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -36,6 +37,12 @@ Runs locally on Node.js 20+ with no API keys required.
 Every SSE connection opens its own Hyperliquid WebSocket through the `@siebly/hyperliquid-api` `WebsocketClient` and closes it automatically as soon as the browser disconnects.
 
 ## Quick start
+
+Install from npm:
+
+```bash
+npm install recharts-crypto-live
+```
 
 ```bash
 git clone https://github.com/harbourlark/recharts-crypto-live.git
