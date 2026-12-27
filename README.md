@@ -38,11 +38,7 @@ Every SSE connection opens its own Hyperliquid WebSocket through the `@siebly/hy
 
 ## Quick start
 
-Install from npm:
-
-```bash
-npm install recharts-crypto-live
-```
+Clone the repository, install, build and start (the npm package [recharts-crypto-live](https://www.npmjs.com/package/recharts-crypto-live) ships the same compiled server and dashboard):
 
 ```bash
 git clone https://github.com/harbourlark/recharts-crypto-live.git
@@ -120,6 +116,191 @@ curl "http://127.0.0.1:3090/api/analytics/hyperliquid/funding?limit=5"
 ```
 
 Invalid exchanges, depths outside 1 to 50, limits outside 1 to 50, or timeouts outside 100 to 60000 ms return HTTP 400 with a JSON error.
+
+## Configuration
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `--port <n>`, `PORT` | `3090` | HTTP port for the dashboard and API |
+| `--host <ip>`, `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` inside Docker or on a server that should accept remote connections |
+
+Command-line flags override environment variables. No other configuration is needed, because every exchange call uses public, read-only endpoints.
+
+## Symbols and Hyperliquid coin names
+
+**Cross-exchange endpoints** (`/api/prices/:symbol`, `/api/analytics/spread/:symbol`, and `/api/orderbook/:exchange/:symbol` on the centralised exchanges) compare the spot market for a base asset: `BASE/USDT` on Binance, Bybit, OKX, Bitget, KuCoin, Gate.io and HTX, and `BASE/USD` on Coinbase and Kraken (Kraken `BTC` maps to `XBT`). You can pass a base asset (`BTC`, `eth`) or a pair (`BTCUSDT`, `BTC/USDT`, `BTC-USDT`, `BTC_USDT`). On Hyperliquid the same endpoints use the perpetual market for that coin, except when you pass a spot pair such as `PURR/USDC`.
+
+**Hyperliquid endpoints** (`/api/hyperliquid/candles/:coin`, `/api/orderbook/hyperliquid/:symbol`, `/api/hyperliquid/perps?coins=`, and both SSE streams) resolve coin names through the [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api) `nameToCoin()` method, so aliases map to the canonical name Hyperliquid expects:
+
+| You pass | Resolved coin | Market |
+| --- | --- | --- |
+| `BTC`, `btc` | `BTC` | Perpetual |
+| `kPEPE`, `KPEPE`, `kpepe` | `kPEPE` | Perpetual (the `k` prefix means 1000 units) |
+| `PURR/USDC` | `PURR/USDC` | Spot |
+| `HYPE/USDC`, `@107` | `@107` | Spot (most spot pairs are addressed by `@index`) |
+| `xyz:TSLA`, `XYZ:TSLA` | `xyz:TSLA` | HIP-3 perpetual on the `xyz` builder DEX |
+
+URL-encode `/` as `%2F` and `@` as `%40` when you build URLs by hand (`/api/hyperliquid/candles/HYPE%2FUSDC`). Responses report the resolved coin, for example `"coin": "@107"`.
+
+`/api/hyperliquid/perps` and `/api/analytics/hyperliquid/funding` cover the default perpetual DEX and every HIP-3 DEX, and skip delisted markets.
+
+## Candle intervals
+
+`/api/hyperliquid/candles/:coin?interval=` accepts `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`, `12h`, `1d`, `3d`, `1w` and `1M` (month). Intervals are case-sensitive. `limit` defaults to 24 and is capped at 500.
+
+## Live streams
+
+- `/api/stream/hyperliquid/mids?coins=BTC,ETH` sends a `mids` event whenever Hyperliquid publishes `allMids`. HIP-3 coins are read from their own DEX feed, so `coins=BTC,xyz:TSLA` streams both. Event keys are canonical coin names (`kPEPE`, `@107`, `xyz:TSLA`).
+- `/api/stream/hyperliquid/l2book/:coin?depth=20` sends an `l2book` event for every order book update, with best bid, best ask, spread in bps and up to `depth` levels per side.
+- Both streams send `: keepalive` comments every 15 seconds and `X-Accel-Buffering: no`, and accept `maxEvents=N` to close after N events (handy for `curl`).
+- Unknown coins are rejected with a JSON HTTP 400 before the stream opens. If the upstream subscription fails, the stream sends an `error` event and closes.
+
+Browser example:
+
+```js
+const source = new EventSource('/api/stream/hyperliquid/l2book/kPEPE?depth=20');
+source.addEventListener('l2book', (event) => {
+  const book = JSON.parse(event.data);
+  console.log(book.coin, book.bestBid, book.bestAsk, book.spreadBps);
+});
+source.addEventListener('error', () => console.warn('stream error'));
+```
+
+## Examples (public read-only mainnet endpoints)
+
+Captured from a local server on 27 December 2026. Prices move constantly, so your values will differ.
+
+Cross-exchange ETH prices on four venues:
+
+```bash
+curl "http://127.0.0.1:3090/api/prices/ETH?exchanges=hyperliquid,binance,okx,kraken"
+```
+
+```json
+{
+  "symbol": "ETH",
+  "tickers": [
+    { "exchange": "kraken", "market": "XETHZUSD", "symbol": "ETH", "bestBid": 1597.05, "bestAsk": 1597.06, "midPrice": 1597.055, "spreadBps": 0.063, "latencyMs": 139 },
+    { "exchange": "hyperliquid", "market": "ETH-PERP", "symbol": "ETH", "bestBid": 1597.4, "bestAsk": 1597.5, "midPrice": 1597.45, "spreadBps": 0.626, "latencyMs": 1099 },
+    { "exchange": "binance", "market": "ETHUSDT", "symbol": "ETH", "bestBid": 1598.27, "bestAsk": 1598.28, "midPrice": 1598.275, "spreadBps": 0.063, "latencyMs": 349 },
+    { "exchange": "okx", "market": "ETH-USDT", "symbol": "ETH", "bestBid": 1598.48, "bestAsk": 1598.49, "midPrice": 1598.485, "spreadBps": 0.063, "latencyMs": 238 }
+  ],
+  "errors": [],
+  "bestBidExchange": "okx",
+  "bestBidPrice": 1598.48,
+  "bestAskExchange": "kraken",
+  "bestAskPrice": 1597.06,
+  "crossExchangeSpreadBps": 8.954,
+  "fetchedAt": "2026-12-27T17:35:21.599Z"
+}
+```
+
+Hyperliquid order book for `kPEPE`:
+
+```bash
+curl "http://127.0.0.1:3090/api/orderbook/hyperliquid/kPEPE?depth=2"
+```
+
+```json
+{
+  "exchange": "hyperliquid",
+  "market": "kPEPE-PERP",
+  "symbol": "kPEPE",
+  "bids": [{ "price": 0.003799, "size": 906858 }, { "price": 0.003798, "size": 5434826 }],
+  "asks": [{ "price": 0.0038, "size": 608943 }, { "price": 0.003801, "size": 5149968 }],
+  "spreadBps": 2.632,
+  "topBidDepthUsd": 24086.62,
+  "topAskDepthUsd": 21889.01,
+  "latencyMs": 332,
+  "timestampMs": 1798392921941
+}
+```
+
+Hourly candles for the HYPE/USDC spot market:
+
+```bash
+curl "http://127.0.0.1:3090/api/hyperliquid/candles/HYPE%2FUSDC?interval=1h&limit=2"
+```
+
+```json
+{
+  "coin": "@107",
+  "interval": "1h",
+  "count": 2,
+  "candles": [
+    { "openTime": 1798387200000, "closeTime": 1798390799999, "open": 69.564, "high": 69.788, "low": 69.246, "close": 69.556, "volume": 17005.67, "trades": 1251 },
+    { "openTime": 1798390800000, "closeTime": 1798394399999, "open": 69.565, "high": 69.65, "low": 69.495, "close": 69.631, "volume": 3160.42, "trades": 498 }
+  ]
+}
+```
+
+Perpetuals on the default DEX and a HIP-3 DEX:
+
+```bash
+curl "http://127.0.0.1:3090/api/hyperliquid/perps?coins=BTC,xyz:TSLA&sort=volume"
+```
+
+```json
+{
+  "count": 2,
+  "perps": [
+    { "coin": "BTC", "markPrice": 49925, "oraclePrice": 49942.6, "fundingRateHourly": 0.0000125, "fundingAprPercent": 10.95, "openInterestUsd": 2522555267.82, "dayVolumeUsd": 1627468847.02 },
+    { "coin": "xyz:TSLA", "markPrice": 392.63, "oraclePrice": 392.65, "fundingRateHourly": 0.00000625, "fundingAprPercent": 5.475, "openInterestUsd": 55700834.23, "dayVolumeUsd": 1275951.64 }
+  ]
+}
+```
+
+Live spot order book over SSE:
+
+```bash
+curl -N "http://127.0.0.1:3090/api/stream/hyperliquid/l2book/PURR%2FUSDC?depth=2&maxEvents=1"
+```
+
+```text
+id: 1
+event: l2book
+data: {"eventId":1,"coin":"PURR/USDC","bestBid":0.075724,"bestAsk":0.075794,"spreadBps":9.24,"bids":[{"price":0.075724,"size":1000},{"price":0.0756,"size":532}],"asks":[{"price":0.075794,"size":3000},{"price":0.075838,"size":298}],"receivedAt":"2026-12-27T17:35:25.226Z"}
+```
+
+Errors are JSON and say what went wrong:
+
+```bash
+curl "http://127.0.0.1:3090/api/hyperliquid/candles/BTC?interval=2H"
+# 400 {"error":"Validation error","issues":[{"path":"interval","message":"Invalid Hyperliquid candle interval \"2H\". Valid intervals: 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 8h, 12h, 1d, 3d, 1w, 1M"}]}
+
+curl "http://127.0.0.1:3090/api/hyperliquid/candles/NOPECOIN"
+# 400 {"error":"Unknown Hyperliquid coin \"NOPECOIN\". Use a perpetual ticker such as BTC or kPEPE, a spot pair such as PURR/USDC or HYPE/USDC, a spot index such as @107, or a HIP-3 coin such as xyz:TSLA."}
+
+curl "http://127.0.0.1:3090/api/orderbook/okx/NOPEXYZ"
+# 502 {"error":"Instrument ID does not exist."}
+```
+
+## Error responses
+
+| Status | When | Body |
+| --- | --- | --- |
+| `400` | Invalid symbol characters, unknown exchange, depth, limit or timeout out of range, invalid interval, invalid address, symbol without a base asset, unknown Hyperliquid coin | `{ "error": "Validation error", "issues": [...] }` or `{ "error": "..." }` |
+| `404` | Unknown `/api` route | `{ "error": "Not found" }` |
+| `502` | An exchange rejected the request (for example an unknown spot pair) or could not be reached | `{ "error": "<exchange message>" }` |
+
+On `/api/prices/:symbol` and `/api/analytics/spread/:symbol`, a venue that fails does not fail the whole request. It is listed in `errors` with a readable message such as `Invalid symbol.` (Binance) or `Not supported symbols` (Bybit), and the other venues are still returned.
+
+## Deployment
+
+- The API and SSE streams need a running Node.js process. Static hosting alone can serve the built dashboard files but not `/api`.
+- Bind to `0.0.0.0` with `HOST=0.0.0.0` or `--host 0.0.0.0` when running in a container.
+- If you put Nginx in front, SSE responses already include `X-Accel-Buffering: no`. Also disable `proxy_buffering` for `/api/stream/` on proxies that ignore that header, and allow long read timeouts.
+- The server shuts down cleanly on `SIGINT` and `SIGTERM`.
+
+## Troubleshooting
+
+- **Dashboard says "Dashboard build not found".** Run `npm run build` so `dist/client` exists.
+- **Port already in use.** Start on another port: `npm start -- --port 4000`.
+- **Vite dev page shows no data.** Start the API with `npm start` first. `npm run dev` proxies `/api` to port `3090`.
+- **A Hyperliquid coin returns HTTP 400.** Check the spelling in the symbols table above. Mixed-case names such as `kPEPE` are accepted in any case, and spot pairs need the quote asset (`HYPE/USDC`).
+- **An exchange is missing from the comparison chart.** Look at the `errors` array in `/api/prices/:symbol`. Some assets are not listed on every exchange, and `kPEPE` style Hyperliquid coins usually only trade on Hyperliquid.
+- **Streams stay on "connecting" behind a proxy.** Make sure the proxy does not buffer `text/event-stream` responses.
+- **Charts stop updating after the laptop sleeps.** The browser reconnects `EventSource` automatically. Reload the page if a panel stays in the error state.
 
 ## Powered by all 10 active Siebly SDKs
 

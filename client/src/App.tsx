@@ -71,9 +71,10 @@ async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
 
 function formatPrice(value: number | undefined | null): string {
   if (value === undefined || value === null || !Number.isFinite(value)) return '-';
-  return value >= 1000
-    ? value.toLocaleString('en-GB', { maximumFractionDigits: 2 })
-    : value.toLocaleString('en-GB', { maximumFractionDigits: 4 });
+  if (value >= 1000) return value.toLocaleString('en-GB', { maximumFractionDigits: 2 });
+  if (value >= 1) return value.toLocaleString('en-GB', { maximumFractionDigits: 4 });
+  // Small prices such as kPEPE (about 0.0038) need significant digits, not fixed decimals.
+  return value.toLocaleString('en-GB', { maximumSignificantDigits: 5 });
 }
 
 function formatUsdCompact(value: number): string {
@@ -256,7 +257,7 @@ export function App() {
             id="symbol"
             value={symbol}
             size={8}
-            onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') || 'BTC')}
+            onChange={(e) => setSymbol(e.target.value.replace(/[^A-Za-z0-9/:@#_-]/g, '') || 'BTC')}
           />
         </div>
       </header>

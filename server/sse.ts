@@ -4,7 +4,7 @@ import {
   type DefaultLogger,
   type WebsocketMessageEvent,
 } from '@siebly/hyperliquid-api';
-import { normalizeBase, round } from './exchanges.js';
+import { round } from './exchanges.js';
 import type { BookLevel, L2BookStreamEvent, MidPriceEvent } from './types.js';
 
 const quietLogger: DefaultLogger = {
@@ -31,7 +31,8 @@ export function streamHyperliquidMidsSse(
   res: Response,
   options: { coins: ReadonlyArray<string>; maxEvents: number },
 ): void {
-  const coins = options.coins.map((c) => normalizeBase(c)).filter((c) => c.length > 0);
+  // Coins arrive already resolved to canonical Hyperliquid names (see resolveHyperliquidCoin).
+  const coins = options.coins;
   const ws = new HyperliquidWsClient({ connectionTimeout: 10_000 }, quietLogger);
 
   initSse(res);
@@ -93,7 +94,18 @@ export function streamHyperliquidMidsSse(
     cleanup();
   });
 
-  void ws.subscribe({ type: 'allMids' }).catch((err: unknown) => {
+  // HIP-3 coins (xyz:TSLA) are published on their own DEX's allMids feed, not the default one.
+  const dexes = new Set<string>();
+  if (coins.some((coin) => !coin.includes(':'))) dexes.add('');
+  for (const coin of coins) {
+    const colon = coin.indexOf(':');
+    if (colon > 0) dexes.add(coin.slice(0, colon));
+  }
+  const subscriptions = [...dexes].map((dex) =>
+    dex ? { type: 'allMids' as const, dex } : { type: 'allMids' as const },
+  );
+
+  void ws.subscribe(subscriptions.length > 0 ? subscriptions : [{ type: 'allMids' }]).catch((err: unknown) => {
     if (closed) return;
     const message = err instanceof Error ? err.message : String(err);
     sendSseEvent(res, 'error', eventId + 1, { message });
@@ -106,7 +118,8 @@ export function streamHyperliquidL2BookSse(
   res: Response,
   options: { coin: string; depth: number; maxEvents: number },
 ): void {
-  const coin = normalizeBase(options.coin);
+  // The coin arrives already resolved to its canonical Hyperliquid name.
+  const coin = options.coin;
   const depth = Math.max(1, Math.min(options.depth, 20));
   const ws = new HyperliquidWsClient({ connectionTimeout: 10_000 }, quietLogger);
 

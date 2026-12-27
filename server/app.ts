@@ -21,11 +21,14 @@ import {
   fetchHyperliquidCandles,
   fetchHyperliquidPerps,
   fetchOrderBook,
+  formatExchangeError,
   isCandleInterval,
+  MarketRequestError,
+  resolveHyperliquidCoin,
   isExchangeId,
 } from './exchanges.js';
 import { streamHyperliquidL2BookSse, streamHyperliquidMidsSse } from './sse.js';
-import { ALL_EXCHANGES, type ExchangeId } from './types.js';
+import { ALL_EXCHANGES, VALID_CANDLE_INTERVALS, type ExchangeId } from './types.js';
 
 export class HttpError extends Error {
   readonly status: number;
@@ -36,24 +39,41 @@ export class HttpError extends Error {
   }
 }
 
+const SYMBOL_CHARS_MESSAGE = 'Symbol must contain only letters, digits, or . _ / - : @ #';
+
 const symbolTokenSchema = z
   .string()
   .trim()
   .min(1)
   .max(24)
-  .regex(/^[A-Za-z0-9._/-]+$/, 'Symbol must contain only letters, digits, or . _ / -');
+  .regex(/^[A-Za-z0-9._/:@#-]+$/, SYMBOL_CHARS_MESSAGE);
+
+// Hyperliquid coin names may contain /, @, : and # (PURR/USDC, @107, xyz:TSLA).
+const coinTokenSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .regex(/^[A-Za-z0-9._/:@#-]+$/, 'Coin must contain only letters, digits, or . _ / - : @ #');
 
 const symbolParamSchema = z.object({
   symbol: symbolTokenSchema,
 });
 
 const coinParamSchema = z.object({
-  coin: symbolTokenSchema,
+  coin: coinTokenSchema,
 });
+
+const orderbookSymbolSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .regex(/^[A-Za-z0-9._/:@#-]+$/, SYMBOL_CHARS_MESSAGE);
 
 const orderbookParamsSchema = z.object({
   exchange: z.enum(ALL_EXCHANGES),
-  symbol: symbolTokenSchema,
+  symbol: orderbookSymbolSchema,
 });
 
 const orderbookQuerySchema = z.object({
@@ -76,9 +96,13 @@ const perpsQuerySchema = z.object({
 });
 
 const candlesQuerySchema = z.object({
-  interval: z.string().default('1h').refine(isCandleInterval, {
-    message: 'Invalid Hyperliquid candle interval',
-  }),
+  interval: z
+    .string()
+    .default('1h')
+    .refine(isCandleInterval, (value) => ({
+      message:
+        'Invalid Hyperliquid candle interval "' + value + '". Valid intervals: ' + VALID_CANDLE_INTERVALS.join(', '),
+    })),
   limit: z.coerce.number().int().min(1).max(500).default(24),
 });
 
@@ -188,10 +212,13 @@ export function createApp(clientDistDir: string = defaultClientDistDir()): Expre
     const { coin } = coinParamSchema.parse(req.params);
     const { interval, limit } = candlesQuerySchema.parse(req.query);
     if (!isCandleInterval(interval)) {
-      throw new HttpError(400, 'Invalid Hyperliquid candle interval: ' + interval);
+      throw new HttpError(
+        400,
+        'Invalid Hyperliquid candle interval: ' + interval + '. Valid intervals: ' + VALID_CANDLE_INTERVALS.join(', '),
+      );
     }
-    const candles = await fetchHyperliquidCandles(coin, interval, limit);
-    res.json({ coin: coin.toUpperCase(), interval, count: candles.length, candles });
+    const result = await fetchHyperliquidCandles(coin, interval, limit);
+    res.json({ coin: result.coin, interval, count: result.candles.length, candles: result.candles });
   });
 
   app.get('/api/hyperliquid/account/:address', async (req: Request, res: Response) => {
@@ -200,19 +227,25 @@ export function createApp(clientDistDir: string = defaultClientDistDir()): Expre
     res.json(account);
   });
 
-  app.get('/api/stream/hyperliquid/mids', (req: Request, res: Response) => {
+  // Coins are resolved before the SSE headers are sent, so unknown coins get a JSON HTTP 400
+  // instead of a stream that never emits an event.
+  app.get('/api/stream/hyperliquid/mids', async (req: Request, res: Response) => {
     const { coins, maxEvents } = midsStreamQuerySchema.parse(req.query);
     const coinList = splitCsv(coins);
-    streamHyperliquidMidsSse(req, res, {
-      coins: coinList.length > 0 ? coinList : ['BTC', 'ETH', 'SOL', 'HYPE'],
-      maxEvents,
-    });
+    const requested = coinList.length > 0 ? coinList : ['BTC', 'ETH', 'SOL', 'HYPE'];
+    const resolved: string[] = [];
+    for (const coin of requested) {
+      const canonical = await resolveHyperliquidCoin(coin);
+      if (!resolved.includes(canonical)) resolved.push(canonical);
+    }
+    streamHyperliquidMidsSse(req, res, { coins: resolved, maxEvents });
   });
 
-  app.get('/api/stream/hyperliquid/l2book/:coin', (req: Request, res: Response) => {
+  app.get('/api/stream/hyperliquid/l2book/:coin', async (req: Request, res: Response) => {
     const { coin } = coinParamSchema.parse(req.params);
     const { depth, maxEvents } = l2BookStreamQuerySchema.parse(req.query);
-    streamHyperliquidL2BookSse(req, res, { coin, depth, maxEvents });
+    const canonical = await resolveHyperliquidCoin(coin);
+    streamHyperliquidL2BookSse(req, res, { coin: canonical, depth, maxEvents });
   });
 
   // Analytics endpoints: fetch through the lazy Siebly SDK clients, then apply pure transforms.
@@ -271,8 +304,13 @@ export function createApp(clientDistDir: string = defaultClientDistDir()): Expre
       return;
     }
 
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    res.status(500).json({ error: message });
+    if (err instanceof MarketRequestError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+
+    // Exchange or network failure upstream: report it as 502 with a readable message.
+    res.status(502).json({ error: formatExchangeError(err) });
   });
 
   return app;
