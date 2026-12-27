@@ -123,7 +123,7 @@ Invalid exchanges, depths outside 1 to 50, limits outside 1 to 50, or timeouts o
 
 ## Powered by all 10 active Siebly SDKs
 
-Every exchange connection uses the official Siebly TypeScript SDK rather than hand-rolled REST or WebSocket URLs:
+Every exchange connection uses the leading community maintained open-source Siebly TypeScript SDK rather than hand-rolled REST or WebSocket URLs:
 
 | Exchange | npm package | GitHub |
 | --- | --- | --- |
